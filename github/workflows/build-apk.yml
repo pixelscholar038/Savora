@@ -1,0 +1,74 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Siapkan proyek
+        run: |
+          if [ -f gradlew ]; then
+            echo "PROJECT_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          else
+            ZIP=$(ls -1 *.zip 2>/dev/null | head -n1 || true)
+            if [ -z "$ZIP" ]; then
+              echo "::error::Tidak menemukan gradlew maupun file .zip di repo. Upload zip proyek ke repo ini."
+              exit 1
+            fi
+            echo "Mengekstrak $ZIP"
+            mkdir -p "$RUNNER_TEMP/proj"
+            unzip -q -o "$ZIP" -d "$RUNNER_TEMP/proj"
+            GW=$(find "$RUNNER_TEMP/proj" -name gradlew -not -path '*/.*/*' | head -n1)
+            if [ -z "$GW" ]; then
+              echo "::error::gradlew tidak ada di dalam zip."
+              exit 1
+            fi
+            echo "PROJECT_DIR=$(dirname "$GW")" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build APK (debug)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Ganti nama APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n1)
+          test -n "$APK" || { echo "::error::APK tidak ditemukan"; exit 1; }
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "$APK" "$GITHUB_WORKSPACE/out/Savora-debug.apk"
+
+      - name: Simpan APK sebagai artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Savora-APK
+          path: out/Savora-debug.apk
+
+      - name: Publikasikan ke Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "apk-${{ github.run_number }}" out/Savora-debug.apk \
+            --repo "${{ github.repository }}" \
+            --title "Savora APK #${{ github.run_number }}" \
+            --notes "Build otomatis dari GitHub Actions (debug APK)."
